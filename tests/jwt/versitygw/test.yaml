@@ -38,7 +38,7 @@ spec:
           EOF
           # No quotes in credential_process: restic's minio-go splits it on
           # whitespace and would pass quote characters through literally.
-          yum install -y tar bzip2
+          yum install -y tar bzip2 diffutils
           RESTIC_VERSION=0.20.0
           cd /tmp && \
             curl -fsSLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" && \
