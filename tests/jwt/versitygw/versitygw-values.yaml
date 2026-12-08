@@ -10,6 +10,10 @@ persistence:
 
 gateway:
   logLevel: debug
+  backend:
+    # Object versioning, so an append-only host's deletes and overwrites
+    # never destroy older versions (the restic test relies on this).
+    versioningDir: /mnt/versioning
 
 tls:
   enabled: true

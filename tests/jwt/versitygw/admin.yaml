@@ -56,7 +56,18 @@ spec:
           aws iam --endpoint-url "$IAM" create-role --role-name spire --assume-role-policy-document file://spire-policy.json || \
             aws iam --endpoint-url "$IAM" update-assume-role-policy --role-name spire --policy-document file://spire-policy.json
 
-          echo '{"Version": "2012-10-17", "Statement": [{ "Effect": "Allow", "Action": ["s3:Get*", "s3:Put*", "s3:List*"], "Resource": "arn:aws:s3:::data/test/*"}]}' > data-bucket.json
+          # data/test/restic is an append-only restic repository for the host:
+          # it may list and delete (which only adds delete markers in the
+          # versioned bucket) under its prefix, but never remove an object
+          # version or loosen the bucket's settings.
+          cat > data-bucket.json <<"POLICY"
+          {"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Action": ["s3:Get*", "s3:Put*", "s3:List*"], "Resource": "arn:aws:s3:::data/test/*"},
+            {"Effect": "Allow", "Action": ["s3:DeleteObject"], "Resource": "arn:aws:s3:::data/test/restic/*"},
+            {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::data", "Condition": {"StringLike": {"s3:prefix": ["test/restic/*"]}}},
+            {"Effect": "Deny", "Action": ["s3:DeleteObjectVersion", "s3:PutBucketVersioning", "s3:PutBucketPolicy", "s3:PutObjectRetention", "s3:BypassGovernanceRetention", "s3:PutBucketObjectLockConfiguration"], "Resource": ["arn:aws:s3:::data", "arn:aws:s3:::data/*"]}
+          ]}
+          POLICY
 
           aws iam --endpoint-url "$IAM" put-role-policy \
               --role-name spire \
@@ -64,9 +75,26 @@ spec:
               --policy-document file://data-bucket.json
 
           aws --endpoint-url "$S3" s3 mb s3://data || aws --endpoint-url "$S3" s3api head-bucket --bucket data
+          aws --endpoint-url "$S3" s3api put-bucket-versioning --bucket data --versioning-configuration Status=Enabled
+          aws --endpoint-url "$S3" s3api get-bucket-versioning --bucket data
           aws --endpoint-url "$S3" s3 ls s3://data
+
+          # The management side owns the repository: create it here, back it
+          # up from the host, and prune it here again.
+          until [ -x /usr/local/bin/restic ]; do sleep 1; done
+          restic --insecure-no-password -o s3.bucket-lookup=path cat config || \
+            restic --insecure-no-password -o s3.bucket-lookup=path init
           EOF
           chmod +x ~/setup.sh
+          yum install -y bzip2
+          RESTIC_VERSION=0.20.0
+          cd /tmp && \
+            curl -fsSLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" && \
+            curl -fsSLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" && \
+            sha256sum -c --ignore-missing SHA256SUMS && \
+            bunzip2 "restic_${RESTIC_VERSION}_linux_amd64.bz2" && \
+            install -m 0755 "restic_${RESTIC_VERSION}_linux_amd64" /usr/local/bin/restic
+          cd ~
           while true; do sleep 1000; done
         name: main
         image: amazon/aws-cli:latest
@@ -78,6 +106,12 @@ spec:
           value: us-east-1
         - name: AWS_EC2_METADATA_DISABLED
           value: "true"
+        - name: RESTIC_REPOSITORY
+          value: s3:https://versitygw.versitygw:7070/data/test/restic
+        - name: RESTIC_CACERT
+          value: /spiffe-certs/ca.crt
+        - name: AWS_DEFAULT_REGION
+          value: us-east-1
         volumeMounts:
         - mountPath: /spiffe-certs
           name: spiffe-certs
