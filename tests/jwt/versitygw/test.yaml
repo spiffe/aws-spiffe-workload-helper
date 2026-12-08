@@ -34,9 +34,19 @@ spec:
           mkdir -p ~/.aws
           cat > ~/.aws/config <<EOF
           [default]
-          credential_process = env SSL_CERT_FILE=/spiffe-certs/ca.crt /tmp/aws-spiffe-workload-helper jwt-credential-process --role-arn "arn:aws:iam::000000000000:role/spire" --audience versitygw --endpoint 'https://versitygw-iam.versitygw:7070' --workload-api-addr unix:/spiffe-workload-api/spire-agent.sock --role-session-name "test"
+          credential_process = env SSL_CERT_FILE=/spiffe-certs/ca.crt /tmp/aws-spiffe-workload-helper jwt-credential-process --role-arn arn:aws:iam::000000000000:role/spire --audience versitygw --endpoint https://versitygw-iam.versitygw:7070 --workload-api-addr unix:/spiffe-workload-api/spire-agent.sock --role-session-name test
           EOF
-          yum install -y tar
+          # No quotes in credential_process: restic's minio-go splits it on
+          # whitespace and would pass quote characters through literally.
+          yum install -y tar bzip2
+          RESTIC_VERSION=0.20.0
+          cd /tmp && \
+            curl -fsSLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" && \
+            curl -fsSLO "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/SHA256SUMS" && \
+            sha256sum -c --ignore-missing SHA256SUMS && \
+            bunzip2 "restic_${RESTIC_VERSION}_linux_amd64.bz2" && \
+            install -m 0755 "restic_${RESTIC_VERSION}_linux_amd64" /usr/local/bin/restic
+          cd ~
           while true; do sleep 1000; done
         name: main
         image: amazon/aws-cli:latest
@@ -49,11 +59,17 @@ spec:
         - name: AWS_REGION
           value: us-east-1
         - name: AWS_CONFIG_FILE
-          value: ~/.aws/config
+          value: /root/.aws/config
         - name: AWS_PROFILE
           value: default
         - name: AWS_EC2_METADATA_DISABLED
           value: "true"
+        - name: RESTIC_REPOSITORY
+          value: s3:https://versitygw.versitygw:7070/data/test/restic
+        - name: RESTIC_CACERT
+          value: /spiffe-certs/ca.crt
+        - name: AWS_DEFAULT_REGION
+          value: us-east-1
         volumeMounts:
         - mountPath: /spiffe-workload-api
           name: spiffe-workload-api
